@@ -31,10 +31,10 @@ function parseCliOptions(argv) {
       i++;
     } else if (a === '--advance-baseline') {
       out.advanceBaseline = true;
-    } else if (['--baseline', '--target', '--compatibility-base', '--baseline-ref', '--baseline-version', '--baseline-surface', '--baseline-pointer', '--candidate-ref', '--candidate-head', '--candidate-version-surface', '--candidate-changelog', '--candidate-pointer', '--preview-wrapper'].includes(a)) {
+    } else if (['--baseline', '--target', '--implementation-base', '--compatibility-base', '--baseline-ref', '--baseline-version', '--baseline-surface', '--baseline-pointer', '--candidate-ref', '--candidate-head', '--candidate-version-surface', '--candidate-changelog', '--candidate-pointer', '--preview-wrapper'].includes(a)) {
       const next = argv[++i];
       if (!next || next.startsWith('--')) throw new Error(a + ' requires a value');
-      const keys = {'--baseline':'baseline', '--target':'target', '--compatibility-base':'compatibilityBase', '--baseline-ref':'baselineRef', '--baseline-version':'baselineVersion', '--baseline-surface':'baselineSurface', '--baseline-pointer':'baselinePointer', '--candidate-ref':'candidateRef', '--candidate-head':'candidateHead', '--candidate-version-surface':'candidateVersionSurface', '--candidate-changelog':'candidateChangelog', '--candidate-pointer':'candidatePointer', '--preview-wrapper':'previewWrapper'};
+      const keys = {'--baseline':'baseline', '--target':'target', '--implementation-base':'implementationBase', '--compatibility-base':'compatibilityBase', '--baseline-ref':'baselineRef', '--baseline-version':'baselineVersion', '--baseline-surface':'baselineSurface', '--baseline-pointer':'baselinePointer', '--candidate-ref':'candidateRef', '--candidate-head':'candidateHead', '--candidate-version-surface':'candidateVersionSurface', '--candidate-changelog':'candidateChangelog', '--candidate-pointer':'candidatePointer', '--preview-wrapper':'previewWrapper'};
       out[keys[a]] = next;
     } else if (a === '--type-map') {
       const path = argv[++i];

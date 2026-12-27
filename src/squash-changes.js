@@ -1,4 +1,4 @@
-﻿import { parseCommit } from './parse-commits.js';
+import { parseCommit } from './parse-commits.js';
 
 // The squash commit retains the original messages, not a promise that source
 // Git objects or CI artifacts will remain available.
@@ -32,11 +32,11 @@ export function expandSquashCommit(commit, options = {}) {
     if (/^Captain-Changes:/im.test(change.message)) throw new Error('nested Captain-Changes payload must be flattened');
     seen.add(change.oid);
     const parsed = parseCommit(change.message, {...options, strictPolicy:true});
-    if (!parsed.valid || (parsed.breaking && !parsed.breaking_description)) throw new Error('invalid Conventional Commit in Captain-Changes');
+    if (!options.auditedRange && (!parsed.valid || (parsed.breaking && !parsed.breaking_description))) throw new Error('invalid Conventional Commit in Captain-Changes');
     return { hash: change.oid.slice(0, 7), full_hash: change.oid, squash_hash: commit.full_hash, squash_message: commit.raw, ...parsed };
   });
   const summary = parseCommit(commit.raw, {...options, strictPolicy:true});
-  if (!summary.valid || (summary.breaking && !summary.breaking_description)) throw new Error('invalid squash Conventional Commit');
+  if (!options.auditedRange && (!summary.valid || (summary.breaking && !summary.breaking_description))) throw new Error('invalid squash Conventional Commit');
   expanded.unshift({ hash: commit.full_hash.slice(0, 7), full_hash: commit.full_hash, squash_summary: true, ...summary });
   return expanded;
 }

@@ -27,7 +27,7 @@ const HSEP = '<<<H>>>';
 const CSEP = '<<<COMMIT-SEP>>>';
 const PSEP = '<<<PARENTS>>>';
 
-function commitsInRange(range, additionalTypes = [], strictPolicy = false) {
+function commitsInRange(range, additionalTypes = [], strictPolicy = false, auditedRange = false) {
   // execFileSync passes the format arg literally; no shell sees the sentinels so '<<<H>>>'
   // is safe. (Earlier execSync version was broken on cmd.exe/bash.)
   const out = git('log', range, `--pretty=format:%H${HSEP}%P${PSEP}%B${CSEP}`);
@@ -53,7 +53,7 @@ function commitsInRange(range, additionalTypes = [], strictPolicy = false) {
         full_hash: fullHash,
         ...parsed,
       };
-    }).filter(Boolean).flatMap(commit => expandSquashCommit(commit, { additionalTypes, strictPolicy }));
+    }).filter(Boolean).flatMap(commit => expandSquashCommit(commit, { additionalTypes, strictPolicy, auditedRange }));
 }
 
 // Apply strict-SemVer increment with optional pre-release identifier.
@@ -171,7 +171,24 @@ export function computeBump(options = {}) {
     if (prev) baselineRevision = git('rev-parse', '--verify', prev + '^{commit}');
     range = prev ? prev + '..HEAD' : 'HEAD';
   }
-  let commits = commitsInRange(range, Object.keys(typeMap), explicitBaseline);
+  const implementationBase = options.implementationBase;
+  const historical = [];
+  const scoped = implementationBase !== undefined;
+  if (scoped) {
+    if (!explicitBaseline || !options.compatibilityBase || options.previewWrapper || options.candidateRef ||
+        !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(implementationBase) || options.target !== targetRevision)
+      throw new Error('implementation attribution requires pinned implementation and compatibility revisions');
+    try { git('merge-base', '--is-ancestor', implementationBase, targetRevision); }
+    catch { throw new Error('implementation base is not an ancestor of target'); }
+    // Validate before release deduplication, including every new squash child.
+    // An embedded source id is never evidence that a new wrapper was inherited.
+    for (const change of commitsInRange(implementationBase + '..' + targetRevision, Object.keys(typeMap), true)) {
+      if (!change.valid || (change.breaking && !change.breaking_description))
+        throw new Error('invalid Conventional Commit ' + change.full_hash);
+    }
+  }
+  const attribution = scoped ? {implementation_base: implementationBase, historical_incompatibilities: historical} : {};
+  let commits = commitsInRange(range, Object.keys(typeMap), explicitBaseline, scoped);
   if (options.previewWrapper !== undefined) {
     const wrapper = options.previewWrapper;
     if (!explicitBaseline || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(wrapper || '') || wrapper !== targetRevision
@@ -189,7 +206,7 @@ export function computeBump(options = {}) {
   if (explicitBaseline && baselineRevision) {
     const released = new Map();
     const normalize = value => (value || '').replace(/\r\n/g,'\n').split('\n').filter(line => !/^Captain-Changes:/i.test(line)).join('\n').trim();
-    for (const entry of commitsInRange(baselineRevision, Object.keys(typeMap), false)) {
+    for (const entry of commitsInRange(baselineRevision, Object.keys(typeMap), false, scoped)) {
       const message = normalize(entry.raw), existing = released.get(entry.full_hash);
       if (existing !== undefined && existing !== message) throw new Error('conflicting released semantic commit ' + entry.full_hash);
       released.set(entry.full_hash,message);
@@ -203,7 +220,12 @@ export function computeBump(options = {}) {
   }
   const seenSource = new Set();
   for (const commit of commits) {
-    if (explicitBaseline && (!commit.valid || (commit.breaking && !commit.breaking_description))) throw new Error('invalid Conventional Commit ' + commit.full_hash);
+    if (explicitBaseline && (!commit.valid || (commit.breaking && !commit.breaking_description))) {
+      if (!scoped) throw new Error('invalid Conventional Commit ' + commit.full_hash);
+      historical.push({commit:commit.full_hash, ...(commit.squash_hash ? {wrapper:commit.squash_hash} : {}),
+        type:commit.type, reason:'inherited_convention_mismatch',
+        action:'Review release impact and approved type mappings before promotion. Preserve historical Git objects.'});
+    }
     if (seenSource.has(commit.full_hash)) throw new Error('duplicate semantic commit ' + commit.full_hash);
     seenSource.add(commit.full_hash);
   }
@@ -214,7 +236,7 @@ export function computeBump(options = {}) {
     if (bumpOverride) {
       const next = applyBump(prev, bumpOverride, prereleaseId);
       return {
-        previous_version: prev,
+        ...attribution, previous_version: prev,
         baseline_revision: baselineRevision,
         baseline_kind: baselineKind,
         type_map: typeMap,
@@ -234,7 +256,7 @@ export function computeBump(options = {}) {
       };
     }
     return {
-      previous_version: prev,
+      ...attribution, previous_version: prev,
         baseline_revision: baselineRevision,
         baseline_kind: baselineKind,
         type_map: typeMap,
@@ -284,7 +306,7 @@ export function computeBump(options = {}) {
   }
 
   return {
-    previous_version: prev,
+    ...attribution, previous_version: prev,
         baseline_revision: baselineRevision,
         baseline_kind: baselineKind,
         type_map: typeMap,
