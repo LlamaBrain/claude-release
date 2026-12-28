@@ -2806,11 +2806,11 @@ function expandSquashCommit(commit, options = {}) {
     if (/^Captain-Changes:/im.test(change.message)) throw new Error("nested Captain-Changes payload must be flattened");
     seen.add(change.oid);
     const parsed = parseCommit(change.message, { ...options, strictPolicy: true });
-    if (!parsed.valid || parsed.breaking && !parsed.breaking_description) throw new Error("invalid Conventional Commit in Captain-Changes");
+    if (!options.auditedRange && (!parsed.valid || parsed.breaking && !parsed.breaking_description)) throw new Error("invalid Conventional Commit in Captain-Changes");
     return { hash: change.oid.slice(0, 7), full_hash: change.oid, squash_hash: commit.full_hash, squash_message: commit.raw, ...parsed };
   });
   const summary = parseCommit(commit.raw, { ...options, strictPolicy: true });
-  if (!summary.valid || summary.breaking && !summary.breaking_description) throw new Error("invalid squash Conventional Commit");
+  if (!options.auditedRange && (!summary.valid || summary.breaking && !summary.breaking_description)) throw new Error("invalid squash Conventional Commit");
   expanded.unshift({ hash: commit.full_hash.slice(0, 7), full_hash: commit.full_hash, squash_summary: true, ...summary });
   return expanded;
 }
@@ -2829,7 +2829,7 @@ function lastTag() {
 var HSEP = "<<<H>>>";
 var CSEP = "<<<COMMIT-SEP>>>";
 var PSEP = "<<<PARENTS>>>";
-function commitsInRange(range, additionalTypes = [], strictPolicy = false) {
+function commitsInRange(range, additionalTypes = [], strictPolicy = false, auditedRange = false) {
   const out = git("log", range, `--pretty=format:%H${HSEP}%P${PSEP}%B${CSEP}`);
   if (!out) return [];
   return out.split(CSEP).map((c) => c.trim()).filter(Boolean).map((chunk) => {
@@ -2849,7 +2849,7 @@ function commitsInRange(range, additionalTypes = [], strictPolicy = false) {
       full_hash: fullHash,
       ...parsed
     };
-  }).filter(Boolean).flatMap((commit) => expandSquashCommit(commit, { additionalTypes, strictPolicy }));
+  }).filter(Boolean).flatMap((commit) => expandSquashCommit(commit, { additionalTypes, strictPolicy, auditedRange }));
 }
 function applyBump(prev, kind, prereleaseId) {
   const base = prev ? prev.replace(/^v/, "") : "0.0.0";
@@ -2965,7 +2965,24 @@ function computeBump(options = {}) {
     if (prev) baselineRevision = git("rev-parse", "--verify", prev + "^{commit}");
     range = prev ? prev + "..HEAD" : "HEAD";
   }
-  let commits = commitsInRange(range, Object.keys(typeMap), explicitBaseline);
+  const implementationBase = options.implementationBase;
+  const historical = [];
+  const scoped = implementationBase !== void 0;
+  if (scoped) {
+    if (!explicitBaseline || !options.compatibilityBase || options.previewWrapper || options.candidateRef || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(implementationBase) || options.target !== targetRevision)
+      throw new Error("implementation attribution requires pinned implementation and compatibility revisions");
+    try {
+      git("merge-base", "--is-ancestor", implementationBase, targetRevision);
+    } catch {
+      throw new Error("implementation base is not an ancestor of target");
+    }
+    for (const change of commitsInRange(implementationBase + ".." + targetRevision, Object.keys(typeMap), true)) {
+      if (!change.valid || change.breaking && !change.breaking_description)
+        throw new Error("invalid Conventional Commit " + change.full_hash);
+    }
+  }
+  const attribution = scoped ? { implementation_base: implementationBase, historical_incompatibilities: historical } : {};
+  let commits = commitsInRange(range, Object.keys(typeMap), explicitBaseline, scoped);
   if (options.previewWrapper !== void 0) {
     const wrapper = options.previewWrapper;
     if (!explicitBaseline || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(wrapper || "") || wrapper !== targetRevision || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(options.compatibilityBase || "")) throw new Error("preview wrapper requires exact target and compatibility base");
@@ -2985,7 +3002,7 @@ committer Captain Preview <captain-preview@invalid> 0 +0000`;
   if (explicitBaseline && baselineRevision) {
     const released = /* @__PURE__ */ new Map();
     const normalize = (value) => (value || "").replace(/\r\n/g, "\n").split("\n").filter((line) => !/^Captain-Changes:/i.test(line)).join("\n").trim();
-    for (const entry of commitsInRange(baselineRevision, Object.keys(typeMap), false)) {
+    for (const entry of commitsInRange(baselineRevision, Object.keys(typeMap), false, scoped)) {
       const message = normalize(entry.raw), existing = released.get(entry.full_hash);
       if (existing !== void 0 && existing !== message) throw new Error("conflicting released semantic commit " + entry.full_hash);
       released.set(entry.full_hash, message);
@@ -2999,7 +3016,16 @@ committer Captain Preview <captain-preview@invalid> 0 +0000`;
   }
   const seenSource = /* @__PURE__ */ new Set();
   for (const commit of commits) {
-    if (explicitBaseline && (!commit.valid || commit.breaking && !commit.breaking_description)) throw new Error("invalid Conventional Commit " + commit.full_hash);
+    if (explicitBaseline && (!commit.valid || commit.breaking && !commit.breaking_description)) {
+      if (!scoped) throw new Error("invalid Conventional Commit " + commit.full_hash);
+      historical.push({
+        commit: commit.full_hash,
+        ...commit.squash_hash ? { wrapper: commit.squash_hash } : {},
+        type: commit.type,
+        reason: "inherited_convention_mismatch",
+        action: "Review release impact and approved type mappings before promotion. Preserve historical Git objects."
+      });
+    }
     if (seenSource.has(commit.full_hash)) throw new Error("duplicate semantic commit " + commit.full_hash);
     seenSource.add(commit.full_hash);
   }
@@ -3009,6 +3035,7 @@ committer Captain Preview <captain-preview@invalid> 0 +0000`;
     if (bumpOverride) {
       const next2 = applyBump(prev, bumpOverride, prereleaseId);
       return {
+        ...attribution,
         previous_version: prev,
         baseline_revision: baselineRevision,
         baseline_kind: baselineKind,
@@ -3029,6 +3056,7 @@ committer Captain Preview <captain-preview@invalid> 0 +0000`;
       };
     }
     return {
+      ...attribution,
       previous_version: prev,
       baseline_revision: baselineRevision,
       baseline_kind: baselineKind,
@@ -3074,6 +3102,7 @@ committer Captain Preview <captain-preview@invalid> 0 +0000`;
     kind = "graduate";
   }
   return {
+    ...attribution,
     previous_version: prev,
     baseline_revision: baselineRevision,
     baseline_kind: baselineKind,

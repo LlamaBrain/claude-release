@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Check new implementation commits against the authorized base, report inherited convention mismatches separately and retain cumulative version analysis (DF-017, v0.4.1).
+
 - Keep the forged executable-mode regression fixture clean on Linux as well as Windows.
 
 ### Fixed
